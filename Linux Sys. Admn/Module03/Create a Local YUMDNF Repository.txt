@@ -1,0 +1,441 @@
+# *Create a Local YUM/DNF Repository in CentOS Stream 9 – Oracle VM*
+
+We will configure a *local YUM repository using your additional 29 GB disk* in your CentOS Stream 9 virtual machine.
+
+The objective is to create a local repository containing BaseOS and AppStream packages, so you can install Linux packages without depending on internet access.
+
+## *Target architecture*
+
+<img width="1217" height="1292" alt="CentOS Stream 9 Local Repository Architecture" src="https://github.com/user-attachments/assets/f687d1ee-4955-4c1b-b782-e391d16167f6" />
+
+
+
+*CentOS Stream 9 – Oracle VM*
+
+x86_64 architecture
+
+*Additional disk – 29 GB*
+
+# *29 GB*
+
+Example device: /dev/sdb
+
+*Mount point:* /repo
+
+- /repo/BaseOS
+- /repo/AppStream
+
+*Local YUM/DNF Repository*
+
+Ready for package installation
+
+dnf install httpd
+
+## *Step 1. Verify the additional disk*
+Log in to your CentOS 9 VM as root or use sudo.
+
+
+sudo -i
+lsblk
+
+
+Example output:
+
+
+NAME        SIZE TYPE MOUNTPOINTS
+sda          20G disk
+├─sda1        1G part /boot
+└─sda2       19G part /
+sdb          29G disk
+
+
+Here:
+
+- /dev/sda – Existing OS disk.
+- /dev/sdb – Newly attached 29 GB disk.
+
+*Important:* Confirm the disk name before formatting. The following steps assume /dev/sdb is the new, empty disk.
+
+## *Step 2. Create a partition*
+
+
+fdisk /dev/sdb
+
+
+Enter the following options:
+
+
+n       New partition
+p       Primary partition
+1       Partition number
+Enter   First sector (default)
+Enter   Last sector (default)
+w       Write changes
+
+
+Verify:
+
+
+lsblk
+
+
+Expected:
+
+
+sdb       29G disk
+└─sdb1    29G part
+
+
+## *Step 3. Create filesystem*
+
+Create an XFS filesystem.
+
+
+mkfs.xfs /dev/sdb1
+
+
+Verify:
+
+
+blkid /dev/sdb1
+
+
+## *Step 4. Create mount point and mount disk*
+
+
+mkdir -p /repo
+
+mount /dev/sdb1 /repo
+
+
+Verify:
+
+
+df -hT /repo
+
+
+Make the mount persistent across reboots:
+
+
+blkid /dev/sdb1
+
+
+Copy the UUID and edit:
+
+
+vi /etc/fstab
+
+
+Add:
+
+
+UUID=YOUR-UUID /repo xfs defaults 0 0
+
+
+Test:
+
+
+umount /repo
+mount -a
+df -hT /repo
+
+
+## *Step 5. Attach CentOS Stream 9 DVD ISO*
+
+You need the *full DVD ISO*, not the Boot ISO.
+
+For your x86_64 VM, use the CentOS Stream 9 x86_64 DVD ISO.
+
+In Oracle VM VirtualBox:
+
+1. Power off the VM.
+2. Open *Settings → Storage*.
+3. Select the optical drive.
+4. Choose the CentOS Stream 9 DVD ISO.
+5. Start the VM.
+
+Check whether the ISO is detected:
+
+
+lsblk
+ls -l /dev/sr0
+
+
+Create a mount point and mount the DVD:
+
+
+mkdir -p /mnt/iso
+mount -o ro /dev/sr0 /mnt/iso
+
+
+Verify:
+
+
+ls /mnt/iso
+
+
+Expected directory structure:
+
+
+AppStream
+BaseOS
+EFI
+images
+isolinux
+media.repo
+
+
+Important
+
+&#x20;The DVD ISO already contains repository metadata under BaseOS/repodata and AppStream/repodata. We can preserve that metadata rather than rebuilding it.
+
+
+
+## *7. Step 6 – Create repository directories*
+
+We will maintain two separate repositories.
+
+
+mkdir -p /repo/BaseOS
+mkdir -p /repo/AppStream
+
+
+Copy the RPM packages from the DVD:
+
+
+cp -av /mnt/iso/BaseOS/. /repo/BaseOS/
+
+cp -av /mnt/iso/AppStream/. /repo/AppStream/
+
+
+Check:
+
+
+du -sh /repo/*
+
+
+## *8. Step 7 – Install createrepo_c*
+
+This is the important step you asked about.
+
+
+dnf install createrepo_c -y
+
+
+Verify:
+
+
+createrepo_c --version
+
+
+If your existing DNF configuration cannot install this package, the CentOS DVD itself may be used as a temporary repository, provided its metadata and package are available.
+
+## *9. Step 8 – Create local repository using createrepo_c*
+
+Actual repository creation step
+
+Execute:
+
+*Create BaseOS repository:*
+
+
+createrepo_c /repo/BaseOS/
+
+
+*Create AppStream repository:*
+
+
+createrepo_c /repo/AppStream/
+
+
+What does this command do?
+
+- Scans RPM files in the directory.
+- Reads RPM package information.
+- Generates repository metadata.
+- Creates the repodata directory.
+- Generates repomd.xml.
+
+Expected directory structure:
+
+
+/repo/
+│
+├── BaseOS/
+│   ├── Packages/
+│   │   ├── package1.rpm
+│   │   ├── package2.rpm
+│   │   └── package3.rpm
+│   │
+│   └── repodata/
+│       ├── repomd.xml
+│       ├── primary.xml.gz
+│       ├── filelists.xml.gz
+│       └── other.xml.gz
+│
+└── AppStream/
+    ├── Packages/
+    │   ├── package1.rpm
+    │   ├── package2.rpm
+    │   └── package3.rpm
+    │
+    └── repodata/
+        ├── repomd.xml
+        ├── primary.xml.gz
+        ├── filelists.xml.gz
+        └── other.xml.gz
+
+
+Verify metadata:
+
+
+ls /repo/BaseOS/repodata/
+ls /repo/AppStream/repodata/
+
+
+Check:
+
+
+test -f /repo/BaseOS/repodata/repomd.xml && echo "BaseOS repository created"
+
+test -f /repo/AppStream/repodata/repomd.xml && echo "AppStream repository created"
+
+
+*Important:* createrepo_c generates metadata from the RPM files present in the directories. For a custom repository, this is the repository creation step. It is not necessary to regenerate the DVD's original metadata if you simply want to preserve its original repository contents. Here we are deliberately creating fresh metadata.
+
+## *10. Step 9 – Configure YUM repository*
+
+Create configuration:
+
+
+vi /etc/yum.repos.d/local.repo
+
+
+Add:
+
+
+[Local-BaseOS]
+name=CentOS Stream 9 Local BaseOS
+baseurl=file:///repo/BaseOS/
+enabled=1
+gpgcheck=0
+
+[Local-AppStream]
+name=CentOS Stream 9 Local AppStream
+baseurl=file:///repo/AppStream/
+enabled=1
+gpgcheck=0
+
+
+For this isolated lab, gpgcheck=0 simplifies testing. For production, import and configure the appropriate CentOS signing key and use gpgcheck=1.
+
+## *11. Step 10 – Clean and refresh DNF cache*
+
+
+dnf clean all
+
+
+
+dnf makecache
+
+
+Check:
+
+
+dnf repolist
+
+
+Expected:
+
+
+repo id          repo name
+Local-BaseOS     CentOS Stream 9 Local BaseOS
+Local-AppStream  CentOS Stream 9 Local AppStream
+
+
+## *12. Step 11 – Test local repository*
+
+Search packages:
+
+
+dnf --disablerepo='*' \
+--enablerepo=Local-BaseOS \
+--enablerepo=Local-AppStream search httpd
+
+
+Install Apache:
+
+
+dnf --disablerepo='*' \
+--enablerepo=Local-BaseOS \
+--enablerepo=Local-AppStream install httpd -y
+
+
+Verify:
+
+
+rpm -qa | grep httpd
+
+
+## *13. Step 12 – Test without DVD ISO*
+
+Unmount the DVD:
+
+
+umount /mnt/iso
+
+
+Try:
+
+
+dnf clean all
+dnf makecache
+dnf repolist
+
+
+If successful, your local repository is working independently of the DVD mount.
+
+## *14. Important commands to remember*
+
+| Command                         | Purpose                     |
+| ------------------------------- | --------------------------- |
+| fdisk /dev/sdb                | Create disk partition       |
+| mkfs.xfs /dev/sdb1            | Create filesystem           |
+| mount /dev/sdb1 /repo         | Mount disk                  |
+| mount /dev/sr0 /mnt/iso       | Mount DVD                   |
+| cp -av                        | Copy RPMs and files         |
+| dnf install createrepo_c -y   | Install repository tool     |
+| createrepo_c /repo/BaseOS/    | Generate BaseOS metadata    |
+| createrepo_c /repo/AppStream/ | Generate AppStream metadata |
+| dnf makecache                 | Refresh metadata cache      |
+| dnf repolist                  | List repositories           |
+
+## *15. Troubleshooting*
+
+| Issue                             | Solution                                       |
+| --------------------------------- | ---------------------------------------------- |
+| createrepo_c: command not found | Install createrepo_c                         |
+| No RPM packages found             | Check find /repo -name '*.rpm'               |
+| Missing repodata                  | Run createrepo_c                             |
+| Cannot find repomd.xml            | Verify baseurl and metadata location         |
+| Disk full                         | Check df -h /repo                            |
+| Package dependency errors         | Ensure required RPM dependencies are available |
+| GPG errors                        | Configure the correct CentOS signing key       |
+
+## *16. Final learning outcome*
+
+You have learned the complete Linux local repository workflow:
+
+1. Disk partitioning.
+2. XFS filesystem creation.
+3. Persistent disk mounting.
+4. DVD ISO mounting.
+5. RPM package copying.
+6. createrepo_c metadata generation.
+7. YUM repository configuration.
+8. DNF cache management.
+9. Offline package installation.
+
+*One production-level note:* A DVD-derived repository is limited to the packages and versions on that DVD. For a complete offline CentOS repository, ensure the ISO contains all required packages and dependencies.
+
+My suggestion is to complete this lab first, then practice creating a custom repository containing only selected RPM packages using createrepo_c.
